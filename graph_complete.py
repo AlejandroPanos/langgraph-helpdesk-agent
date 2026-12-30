@@ -4,6 +4,7 @@ from langchain_openai import ChatOpenAI
 from rag_system import VectorRAGSystem
 from config import *
 from langchain_core.prompts import ChatPromptTemplate
+from langgraph.graph import StateGraph, START, END
 
 
 # Definir el estado del grafo
@@ -140,7 +141,7 @@ class HelpdeskGraph:
             "historial": ["Respuesta final generada automaticamente."],
         }
 
-    # Crear funciones de enrutamiento
+    # === Crear funciones de enrutamiento ===
     def decidir_desde_clasificacion(self, state):
         """Decide la acción a tomar basada en la clasificación del ticket."""
         categoria = state["categoria"] if "categoria" in state else "escalado"
@@ -158,3 +159,41 @@ class HelpdeskGraph:
             return "procesar_humano"
         else:
             return "esperar"
+
+    def crear_grafo(self):
+        """Crea el grafo con los nodos y decisiones del sistema."""
+        graph = StateGraph(HelpdeskState)
+
+        # Añadir nodos
+        graph.add_node("rag", self.procesar_rag)
+        graph.add_node("clasificacion", self.clasificar_con_contexto)
+        graph.add_node("escalado", self.preparar_escalado)
+        graph.add_node("procesar_humano", self.procesar_respuesta_humano)
+        graph.add_node("respuesta_final", self.generar_respuesta_final)
+
+        # Definir la estructura del grafo
+        graph.add_edge(START, "rag")
+        graph.add_edge("rag", "clasificar")
+
+        # Definir condicionales del grafo
+        graph.add_conditional_edges(
+            "clasificar",
+            self.decidir_desde_clasificacion,
+            {"respuesta_final": "respuesta_final", "escalado": "escalado"},
+        )
+
+        graph.add_conditional_edges(
+            "escalado",
+            self.decidir_desde_humano,
+            {
+                "procesar_humano": "procesar_humano",
+                "esperar": END,  # Pausamos la ejecución hasta que responda el humano
+            },
+        )
+
+        # Definir resto de estructura
+        graph.add_edge("procesar_humano", END)
+        graph.add_edge("respuesta_final", END)
+
+        self.graph = graph
+        return graph
