@@ -1,0 +1,141 @@
+from typing import TypedDict, List, Any, Annotated, Dict, Optional
+from operator import add
+from langchain_openai import ChatOpenAI
+from rag_system import VectorRAGSystem
+from config import *
+from langchain_core.prompts import ChatPromptTemplate
+
+
+# Definir el estado del grafo
+class HelpdeskState(TypedDict):
+    consulta: str
+    categoria: str
+    respuesta_rag: Optional[str]
+    grado_confianza: float
+    fuentes: List[str]
+    contexto_rag: Optional[str]
+    requiere_humano: bool
+    respuesta_humano: Optional[str]
+    respuesta_final: Optional[str]
+    historial: Annotated[List[str], add]
+
+
+# Definir el grafo del sistema helpdesk
+class HelpdeskGraph:
+    def __init__(self):
+        self.llm = ChatOpenAI(model="gpt-6-luna")
+        self.rag = VectorRAGSystem(chroma_path=CHROMADB_PATH)
+        self.graph = None
+
+    def procesar_rag(self, state):
+        """Procesa la consulta del estado utilizando el sistema RAG y actualiza el estado con la respuesta y las fuentes."""
+        consulta = state["consulta"]
+        resultado = self.rag.buscar(consulta)
+        return {
+            "respuesta_rag": resultado["respuesta"],
+            "confianza": resultado["confianza"],
+            "fuentes": resultado["fuentes"],
+            "contexto_rag": resultado["contexto"] if "contexto" in resultado else None,
+            "historial": [
+                f"RAG ejecutado con MultiQueryRetriever",
+                f"Confianza: {resultado["confianza"]}",
+                f"Fuentes consultadas: {len(resultado['fuentes'])}",
+            ],
+        }
+
+    def clasificar_con_contexto(self, state):
+        """Clasifica la consulta para responder automaticamente o escalar con el contexto del RAG."""
+        consulta = state["consulta"]
+        contexto_rag = state.get("contexto_rag", "")
+        confianza = state.get("confianza", 0)
+
+        prompt = ChatPromptTemplate.from_template(
+            """Analiza esta consulta de helpdesk y decide si puede responderse automáticamente o necesita escalado:
+    
+    CONSULTA DEL USUARIO: {consulta}
+    
+    INFORMACIÓN ENCONTRADA EN LA BASE DE CONOCIMIENTO:
+    {contexto_rag}
+    
+    CONFIANZA DE LA BÚSQUEDA: {confianza}
+    
+    Criterios de decisión:
+    - AUTOMATICO: Si la información de la BD responde completamente la consulta, 
+      tiene buena confianza (>0.6), y es un tema estándar/procedimiento conocido
+      
+    - ESCALADO: Si la información es insuficiente, confianza baja, problema complejo/único,
+      requiere acceso a sistemas internos, o involucra decisiones de negocio
+    
+    Responde solo con "automatico" o "escalado" y una breve justificación (máximo 20 palabras):"""
+        )
+
+        try:
+            response = self.llm.invoke(
+                prompt.format(
+                    consulta=consulta, contexto_rag=contexto_rag, confianza=confianza
+                )
+            )
+
+            content = response.content.strip().lower()
+
+            if "automatico" in content or "automático" in content:
+                categoria = "automatico"
+            elif "escalado" in content:
+                categoria = "escalado"
+            else:
+                categoria = "automatico" if confianza >= 0.60 else "escalado"
+
+            return {
+                "categoria": categoria,
+                "historial": [
+                    f"Clasificación con contexto: {categoria}",
+                    f"Justificación: {response.content}",
+                ],
+            }
+        except Exception as e:
+            categoria = "automatico" if confianza >= 0.60 else "escalado"
+            return {
+                "categoria": categoria,
+                "historial": [
+                    f"Error en la clasificación, usando confianza: {confianza}"
+                ],
+            }
+
+    def preparar_escalado(self, state):
+        """Preaparar el escalado a un humano."""
+        return {
+            "requiere_humano": True,
+            "historial": ["Escalado a agente humano - esperando intervención."],
+        }
+
+    def procesar_respuesta_humano(self, state):
+        """Procesa la respueta del humano."""
+        respuesta_humano = state.get("respuesta_humano", "")
+
+        if respuesta_humano:
+            return {
+                "respuesta_final": respuesta_humano,
+                "historial": ["Agente humano proporcionó respuesta."],
+            }
+
+        return {"historial": ["Esperando respuesta del agente humano"]}
+
+    def generar_respuesta_final(self, state):
+        """Genera la respueta final del sistema al ticket del usuario."""
+        if state.get("respuesta_final"):
+            return {"historial": ["Respuesta final proporcionada por agente humano."]}
+
+        # Si no hay respueta final, la generamos con IA (usamos la respueta del sistema RAG)
+        respuesta_rag = state.get("respuesta_rag", "")
+        fuentes = state.get("fuentes", [])
+
+        # Enriquecer respuesta final
+        respuesta_final = respuesta_rag
+        if fuentes:
+            fuentes_texto = ", ".join(fuentes)
+            respuesta_final += f"\n\nFuentes consultadas: {fuentes_texto}"
+
+        return {
+            "respuesta_final": respuesta_final,
+            "historial": ["Respuesta final generada automaticamente."],
+        }
