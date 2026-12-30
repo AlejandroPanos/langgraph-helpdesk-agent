@@ -5,6 +5,8 @@ from rag_system import VectorRAGSystem
 from config import *
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import StateGraph, START, END
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 
 # Definir el estado del grafo
@@ -197,3 +199,23 @@ class HelpdeskGraph:
 
         self.graph = graph
         return graph
+
+    def compilar(self):
+        """Compila el grafo con checkpointer"""
+        if not self.graph:
+            self.crear_grafo()
+
+        conn = sqlite3.connect("helpdesk.db", check_same_thread=False)
+
+        checkpointer = SqliteSaver(conn)
+
+        compiled_graph = self.graph.compile(
+            checkpointer=checkpointer, interrupt_before=["procesar_humano"]
+        )
+
+        return compiled_graph
+
+
+def create_helpdesk():
+    helpdesk = HelpdeskGraph()
+    return helpdesk.compilar()
