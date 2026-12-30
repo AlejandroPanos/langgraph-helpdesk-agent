@@ -102,14 +102,14 @@ class HelpdeskGraph:
             }
 
     def preparar_escalado(self, state):
-        """Preaparar el escalado a un humano."""
+        """Preparar el escalado a un humano."""
         return {
             "requiere_humano": True,
             "historial": ["Escalado a agente humano - esperando intervención."],
         }
 
     def procesar_respuesta_humano(self, state):
-        """Procesa la respueta del humano."""
+        """Procesa la respuesta del humano."""
         respuesta_humano = state.get("respuesta_humano", "")
 
         if respuesta_humano:
@@ -121,7 +121,7 @@ class HelpdeskGraph:
         return {"historial": ["Esperando respuesta del agente humano"]}
 
     def generar_respuesta_final(self, state):
-        """Genera la respueta final del sistema al ticket del usuario."""
+        """Genera la respuesta final del sistema al ticket del usuario."""
         if state.get("respuesta_final"):
             return {"historial": ["Respuesta final proporcionada por agente humano."]}
 
@@ -139,3 +139,22 @@ class HelpdeskGraph:
             "respuesta_final": respuesta_final,
             "historial": ["Respuesta final generada automaticamente."],
         }
+
+    # Crear funciones de enrutamiento
+    def decidir_desde_clasificacion(self, state):
+        """Decide la acción a tomar basada en la clasificación del ticket."""
+        categoria = state["categoria"] if "categoria" in state else "escalado"
+
+        if categoria == "automatico":
+            return "respuesta_final"
+        else:
+            return "escalado"
+
+    def decidir_desde_humano(self, state):
+        """Decide si continuar con el grafo o esperar respuesta del humano."""
+        respuesta_humano = state.get("respuesta_humano", "")
+
+        if respuesta_humano:
+            return "procesar_humano"
+        else:
+            return "esperar"
